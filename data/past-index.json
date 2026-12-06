@@ -1,0 +1,408 @@
+[
+  {
+    "examId": "2026r08",
+    "title": "令和8年度",
+    "year": 2026,
+    "syllabus": "v6",
+    "count": 100,
+    "explained": 100,
+    "categories": {
+      "strategy": 34,
+      "management": 20,
+      "technology": 46
+    },
+    "file": "./data/past/2026r08.json"
+  },
+  {
+    "examId": "2025r07",
+    "title": "令和7年度",
+    "year": 2025,
+    "syllabus": "v6",
+    "count": 100,
+    "explained": 100,
+    "categories": {
+      "strategy": 35,
+      "management": 20,
+      "technology": 45
+    },
+    "file": "./data/past/2025r07.json"
+  },
+  {
+    "examId": "2024r06",
+    "title": "令和6年度",
+    "year": 2024,
+    "syllabus": "v6",
+    "count": 100,
+    "explained": 100,
+    "categories": {
+      "strategy": 35,
+      "management": 20,
+      "technology": 45
+    },
+    "file": "./data/past/2024r06.json"
+  },
+  {
+    "examId": "2023r05",
+    "title": "令和5年度",
+    "year": 2023,
+    "syllabus": "v6",
+    "count": 100,
+    "explained": 100,
+    "categories": {
+      "strategy": 35,
+      "management": 20,
+      "technology": 45
+    },
+    "file": "./data/past/2023r05.json"
+  },
+  {
+    "examId": "2022r04",
+    "title": "令和4年度",
+    "year": 2022,
+    "syllabus": "v6",
+    "count": 100,
+    "explained": 100,
+    "categories": {
+      "strategy": 35,
+      "management": 19,
+      "technology": 46
+    },
+    "file": "./data/past/2022r04.json"
+  },
+  {
+    "examId": "2021r03",
+    "title": "令和3年度",
+    "year": 2021,
+    "syllabus": "v5",
+    "count": 100,
+    "explained": 100,
+    "categories": {
+      "strategy": 35,
+      "management": 20,
+      "technology": 45
+    },
+    "file": "./data/past/2021r03.json"
+  },
+  {
+    "examId": "2020r02o",
+    "title": "令和2年度 10月",
+    "year": 2020,
+    "syllabus": "v5",
+    "count": 100,
+    "explained": 100,
+    "categories": {
+      "strategy": 35,
+      "management": 20,
+      "technology": 45
+    },
+    "file": "./data/past/2020r02o.json"
+  },
+  {
+    "examId": "2019r01a",
+    "title": "令和元年度 秋期",
+    "year": 2019,
+    "syllabus": "v4",
+    "count": 100,
+    "explained": 100,
+    "categories": {
+      "strategy": 35,
+      "management": 20,
+      "technology": 45
+    },
+    "file": "./data/past/2019r01a.json"
+  },
+  {
+    "examId": "2019h31h",
+    "title": "平成31年度 春期",
+    "year": 2019,
+    "syllabus": "v4",
+    "count": 100,
+    "explained": 100,
+    "categories": {
+      "strategy": 35,
+      "management": 21,
+      "technology": 44
+    },
+    "file": "./data/past/2019h31h.json"
+  },
+  {
+    "examId": "2018h30h",
+    "title": "平成30年度 春期",
+    "year": 2018,
+    "syllabus": "v3",
+    "count": 100,
+    "explained": 100,
+    "categories": {
+      "strategy": 35,
+      "management": 20,
+      "technology": 45
+    },
+    "file": "./data/past/2018h30h.json"
+  },
+  {
+    "examId": "2018h30a",
+    "title": "平成30年度 秋期",
+    "year": 2018,
+    "syllabus": "v3",
+    "count": 100,
+    "explained": 100,
+    "categories": {
+      "strategy": 35,
+      "management": 21,
+      "technology": 44
+    },
+    "file": "./data/past/2018h30a.json"
+  },
+  {
+    "examId": "2017h29h",
+    "title": "平成29年度 春期",
+    "year": 2017,
+    "syllabus": "v3",
+    "count": 100,
+    "explained": 100,
+    "categories": {
+      "strategy": 34,
+      "management": 20,
+      "technology": 46
+    },
+    "file": "./data/past/2017h29h.json"
+  },
+  {
+    "examId": "2017h29a",
+    "title": "平成29年度 秋期",
+    "year": 2017,
+    "syllabus": "v3",
+    "count": 100,
+    "explained": 100,
+    "categories": {
+      "strategy": 35,
+      "management": 20,
+      "technology": 45
+    },
+    "file": "./data/past/2017h29a.json"
+  },
+  {
+    "examId": "2016h28h",
+    "title": "平成28年度 春期",
+    "year": 2016,
+    "syllabus": "v3",
+    "count": 100,
+    "explained": 100,
+    "categories": {
+      "strategy": 34,
+      "management": 21,
+      "technology": 45
+    },
+    "file": "./data/past/2016h28h.json"
+  },
+  {
+    "examId": "2016h28a",
+    "title": "平成28年度 秋期",
+    "year": 2016,
+    "syllabus": "v3",
+    "count": 100,
+    "explained": 100,
+    "categories": {
+      "strategy": 34,
+      "management": 20,
+      "technology": 46
+    },
+    "file": "./data/past/2016h28a.json"
+  },
+  {
+    "examId": "2015h27h",
+    "title": "平成27年度 春期",
+    "year": 2015,
+    "syllabus": "v3",
+    "count": 100,
+    "explained": 100,
+    "categories": {
+      "strategy": 34,
+      "management": 19,
+      "technology": 47
+    },
+    "file": "./data/past/2015h27h.json"
+  },
+  {
+    "examId": "2015h27a",
+    "title": "平成27年度 秋期",
+    "year": 2015,
+    "syllabus": "v3",
+    "count": 100,
+    "explained": 100,
+    "categories": {
+      "strategy": 35,
+      "management": 19,
+      "technology": 46
+    },
+    "file": "./data/past/2015h27a.json"
+  },
+  {
+    "examId": "2014h26h",
+    "title": "平成26年度 春期",
+    "year": 2014,
+    "syllabus": "v3",
+    "count": 100,
+    "explained": 100,
+    "categories": {
+      "strategy": 35,
+      "management": 25,
+      "technology": 40
+    },
+    "file": "./data/past/2014h26h.json"
+  },
+  {
+    "examId": "2014h26a",
+    "title": "平成26年度 秋期",
+    "year": 2014,
+    "syllabus": "v3",
+    "count": 100,
+    "explained": 100,
+    "categories": {
+      "strategy": 34,
+      "management": 19,
+      "technology": 47
+    },
+    "file": "./data/past/2014h26a.json"
+  },
+  {
+    "examId": "2013h25h",
+    "title": "平成25年度 春期",
+    "year": 2013,
+    "syllabus": "v3",
+    "count": 100,
+    "explained": 100,
+    "categories": {
+      "strategy": 35,
+      "management": 24,
+      "technology": 41
+    },
+    "file": "./data/past/2013h25h.json"
+  },
+  {
+    "examId": "2013h25a",
+    "title": "平成25年度 秋期",
+    "year": 2013,
+    "syllabus": "v3",
+    "count": 100,
+    "explained": 100,
+    "categories": {
+      "strategy": 36,
+      "management": 25,
+      "technology": 39
+    },
+    "file": "./data/past/2013h25a.json"
+  },
+  {
+    "examId": "2012h24h",
+    "title": "平成24年度 春期",
+    "year": 2012,
+    "syllabus": "v3",
+    "count": 100,
+    "explained": 100,
+    "categories": {
+      "strategy": 36,
+      "management": 25,
+      "technology": 39
+    },
+    "file": "./data/past/2012h24h.json"
+  },
+  {
+    "examId": "2012h24a",
+    "title": "平成24年度 秋期",
+    "year": 2012,
+    "syllabus": "v3",
+    "count": 100,
+    "explained": 100,
+    "categories": {
+      "strategy": 36,
+      "management": 24,
+      "technology": 40
+    },
+    "file": "./data/past/2012h24a.json"
+  },
+  {
+    "examId": "2011h23tokubetsu",
+    "title": "平成23年度 特別",
+    "year": 2011,
+    "syllabus": "v2",
+    "count": 100,
+    "explained": 100,
+    "categories": {
+      "strategy": 35,
+      "management": 25,
+      "technology": 40
+    },
+    "file": "./data/past/2011h23tokubetsu.json"
+  },
+  {
+    "examId": "2011h23a",
+    "title": "平成23年度 秋期",
+    "year": 2011,
+    "syllabus": "v2",
+    "count": 100,
+    "explained": 100,
+    "categories": {
+      "strategy": 35,
+      "management": 25,
+      "technology": 40
+    },
+    "file": "./data/past/2011h23a.json"
+  },
+  {
+    "examId": "2010h22h",
+    "title": "平成22年度 春期",
+    "year": 2010,
+    "syllabus": "v2",
+    "count": 100,
+    "explained": 100,
+    "categories": {
+      "strategy": 35,
+      "management": 25,
+      "technology": 40
+    },
+    "file": "./data/past/2010h22h.json"
+  },
+  {
+    "examId": "2010h22a",
+    "title": "平成22年度 秋期",
+    "year": 2010,
+    "syllabus": "v2",
+    "count": 100,
+    "explained": 100,
+    "categories": {
+      "strategy": 35,
+      "management": 25,
+      "technology": 40
+    },
+    "file": "./data/past/2010h22a.json"
+  },
+  {
+    "examId": "2009h21h",
+    "title": "平成21年度 春期",
+    "year": 2009,
+    "syllabus": "v1",
+    "count": 100,
+    "explained": 100,
+    "categories": {
+      "strategy": 35,
+      "management": 25,
+      "technology": 40
+    },
+    "file": "./data/past/2009h21h.json"
+  },
+  {
+    "examId": "2009h21a",
+    "title": "平成21年度 秋期",
+    "year": 2009,
+    "syllabus": "v1",
+    "count": 100,
+    "explained": 100,
+    "categories": {
+      "strategy": 35,
+      "management": 25,
+      "technology": 40
+    },
+    "file": "./data/past/2009h21a.json"
+  }
+]

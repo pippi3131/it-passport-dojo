@@ -4,16 +4,83 @@ import { STRATEGY_QUESTIONS } from './data/questions-strategy.js';
 import { MANAGEMENT_QUESTIONS } from './data/questions-management.js';
 import { TECHNOLOGY_QUESTIONS } from './data/questions-technology.js';
 
-const ALL_QUESTIONS = [
+const ORIGINAL_QUESTIONS = [
   ...STRATEGY_QUESTIONS,
   ...MANAGEMENT_QUESTIONS,
   ...TECHNOLOGY_QUESTIONS,
 ];
 
-const QUESTION_MAP = new Map(ALL_QUESTIONS.map((q) => [q.id, q]));
+const ORIGINAL_MAP = new Map(ORIGINAL_QUESTIONS.map((q) => [q.id, q]));
 const UNIT_MAP = new Map(UNITS.map((u) => [u.id, u]));
 const CHOICE_LABELS = ['ア', 'イ', 'ウ', 'エ'];
 const STORAGE_KEY = 'it-passport-dojo-state-v1';
+
+// Dynamic IPA past exam store (loaded on demand from ./data/past-index.json & ./data/past/*.json)
+const pastStore = {
+  index: [],
+  loadedExams: new Map(), // examId -> { examId, title, year, syllabus, leads, questions }
+  questionMap: new Map(), // q.id -> question object (with leadObj attached if any)
+  indexLoaded: false,
+};
+
+async function ensurePastIndex() {
+  if (pastStore.indexLoaded) return pastStore.index;
+  try {
+    const res = await fetch('./data/past-index.json');
+    if (res.ok) {
+      pastStore.index = await res.json();
+    }
+  } catch {
+    pastStore.index = [];
+  }
+  pastStore.indexLoaded = true;
+  return pastStore.index;
+}
+
+async function loadPastExam(examId) {
+  if (pastStore.loadedExams.has(examId)) return pastStore.loadedExams.get(examId);
+  const res = await fetch(`./data/past/${examId}.json`);
+  if (!res.ok) throw new Error(`Failed to load ${examId}`);
+  const data = await res.json();
+  data.questions.forEach((q) => {
+    q.isPast = true;
+    if (q.leadId && data.leads && data.leads[q.leadId]) {
+      q.leadObj = data.leads[q.leadId];
+    }
+    pastStore.questionMap.set(q.id, q);
+  });
+  pastStore.loadedExams.set(examId, data);
+  return data;
+}
+
+async function loadPastExams(examIds) {
+  const unique = [...new Set(examIds)].filter(Boolean);
+  const results = await Promise.all(unique.map((id) => loadPastExam(id).catch(() => null)));
+  return results.filter(Boolean);
+}
+
+function getQuestionById(qId) {
+  return ORIGINAL_MAP.get(qId) || pastStore.questionMap.get(qId) || null;
+}
+
+function parsePastExamIdFromQId(qId) {
+  // Format: ipa-2026r08-q001
+  if (!qId || !qId.startsWith('ipa-')) return null;
+  const m = qId.match(/^ipa-([^-]+)-q\d+$/);
+  return m ? m[1] : null;
+}
+
+function isCorrectChoice(q, choiceIdx) {
+  if (Array.isArray(q.answers) && q.answers.length > 0) {
+    return q.answers.includes(choiceIdx);
+  }
+  return choiceIdx === q.answer;
+}
+
+function formatCorrectLabels(q) {
+  const arr = Array.isArray(q.answers) && q.answers.length > 0 ? q.answers : [q.answer];
+  return arr.map((i) => CHOICE_LABELS[i]).join('・');
+}
 
 // ==================== Utilities ====================
 function todayKey() {
@@ -107,24 +174,35 @@ function saveState() {
 // ==================== Runtime Session State ====================
 const ui = {
   tab: 'home',
+  loadingMsg: null,
   lessonFilter: 'all',
   activeUnitId: null,
-  practiceUnitSelect: 'all',
-  glossaryView: 'terms', // 'terms' | 'formulas'
+  practiceSource: 'past', // 'past' | 'original'
+  pastExamPick: 'latest5',
+  pastCatPick: 'all',
+  pastCountPick: '10',
+  pastKeyword: '',
+  glossaryView: 'terms',
   glossaryCategory: 'all',
   glossaryQuery: '',
   glossaryMask: false,
   glossaryUnmasteredOnly: false,
   revealedGlossaryIds: new Set(),
-  mockMode: 'mini', // 'mini' | 'full'
-  practice: null, // active practice session
-  mock: null, // active mock exam session
+  mockMode: 'mini', // 'mini' | 'full' | 'exam'
+  mockExamPick: '2026r08',
+  practice: null,
+  mock: null,
   mockTimerId: null,
-  mockResult: null, // latest finished mock exam result
+  mockResult: null,
   mockShowNavigator: false,
 };
 
 // ==================== Analytics & SRS ====================
+function getTotalQuestionPoolCount() {
+  const pastCount = pastStore.index.reduce((acc, e) => acc + (e.count || 0), 0);
+  return ORIGINAL_QUESTIONS.length + pastCount;
+}
+
 function getStudyDayNumber() {
   const elapsed = diffDays(state.startDate, todayKey()) + 1;
   return Math.max(1, elapsed);
@@ -149,18 +227,19 @@ function getStreakDays() {
   return streak;
 }
 
-function getDueReviewQuestions() {
+function getDueReviewIds() {
   const today = todayKey();
-  return ALL_QUESTIONS.filter((q) => {
-    const st = state.questionStats[q.id];
-    if (!st) return false;
-    if (st.needsReview) return true;
-    if (st.unsure) return true;
-    return Boolean(st.nextReview && st.nextReview <= today);
-  });
+  return Object.entries(state.questionStats)
+    .filter(([, st]) => {
+      if (!st || !st.attempts) return false;
+      if (st.needsReview || st.unsure) return true;
+      return Boolean(st.nextReview && st.nextReview <= today);
+    })
+    .map(([id]) => id);
 }
 
-function recordAnswer(qId, isCorrect, unsure = false) {
+function recordAnswer(q, isCorrect, unsure = false) {
+  const qId = q.id;
   const today = todayKey();
   const prev = state.questionStats[qId] || {
     attempts: 0,
@@ -170,6 +249,7 @@ function recordAnswer(qId, isCorrect, unsure = false) {
     unsure: false,
     needsReview: false,
     lastAnswered: null,
+    category: q.category,
   };
 
   const intervals = [1, 3, 7, 14, 30];
@@ -201,6 +281,7 @@ function recordAnswer(qId, isCorrect, unsure = false) {
     needsReview,
     lastAnswered: today,
     lastResult: isCorrect,
+    category: q.category || prev.category || 'technology',
   };
 
   const day = state.dailyLog[today] || { answered: 0, correct: 0 };
@@ -222,35 +303,24 @@ function toggleUnsure(qId) {
 }
 
 function getCategoryStats(catId) {
-  const questions = ALL_QUESTIONS.filter((q) => q.category === catId);
   let attempted = 0;
   let recentCorrect = 0;
-  let totalAttempts = 0;
-  let totalCorrect = 0;
 
-  for (const q of questions) {
-    const st = state.questionStats[q.id];
-    if (st && st.attempts > 0) {
-      attempted += 1;
-      totalAttempts += st.attempts;
-      totalCorrect += st.correct;
-      if (st.lastResult) recentCorrect += 1;
-    }
+  for (const [qId, st] of Object.entries(state.questionStats)) {
+    if (!st || !st.attempts) continue;
+    const cat = st.category || ORIGINAL_MAP.get(qId)?.category || pastStore.questionMap.get(qId)?.category;
+    if (cat !== catId) continue;
+    attempted += 1;
+    if (st.lastResult) recentCorrect += 1;
   }
 
   const accuracy = attempted > 0 ? recentCorrect / attempted : 0;
-  const coverage = questions.length > 0 ? attempted / questions.length : 0;
-  // Blend accuracy and coverage softly so solving 1 question doesn't claim 1000/1000
-  const confidenceWeight = Math.min(1, attempted / Math.min(12, questions.length));
+  const confidenceWeight = Math.min(1, attempted / 15);
   const projectedScore = Math.round(accuracy * 1000 * (0.45 + 0.55 * confidenceWeight));
 
   return {
-    total: questions.length,
     attempted,
     accuracy: Math.round(accuracy * 100),
-    coverage: Math.round(coverage * 100),
-    totalAttempts,
-    totalCorrect,
     projectedScore,
   };
 }
@@ -264,7 +334,7 @@ function getOverallProjection() {
     st.projectedScore * 0.35 + mg.projectedScore * 0.2 + tc.projectedScore * 0.45
   );
   const passReady =
-    totalAttempted >= 25 &&
+    totalAttempted >= 30 &&
     weighted >= 600 &&
     st.projectedScore >= 300 &&
     mg.projectedScore >= 300 &&
@@ -286,26 +356,52 @@ function getCurrentPhaseIndex() {
   return 3;
 }
 
-function buildRecommendedSet(count = 10) {
-  const due = shuffle(getDueReviewQuestions());
-  const selected = [];
-  const used = new Set();
+function getExamIdsByScope(scope) {
+  const idx = pastStore.index;
+  if (scope === 'latest5') return idx.slice(0, 5).map((e) => e.examId);
+  if (scope === 'reiwa') return idx.filter((e) => e.year >= 2019 && e.examId !== '2019h31h').map((e) => e.examId);
+  if (scope === 'all29') return idx.map((e) => e.examId);
+  return [scope];
+}
 
-  // Up to half from review queue
-  for (const q of due.slice(0, Math.ceil(count / 2))) {
-    selected.push(q);
-    used.add(q.id);
+async function resolveQuestionsByIds(ids) {
+  const neededExams = new Set();
+  for (const id of ids) {
+    if (!getQuestionById(id)) {
+      const eid = parsePastExamIdFromQId(id);
+      if (eid) neededExams.add(eid);
+    }
   }
+  if (neededExams.size > 0) {
+    await loadPastExams([...neededExams]);
+  }
+  return ids.map((id) => getQuestionById(id)).filter(Boolean);
+}
 
-  // Prioritize unseen questions from current phase category
+async function startRecommendedSession(count) {
+  ui.loadingMsg = 'おすすめ問題セットを編成中...';
+  render();
+
+  await ensurePastIndex();
+  const dueIds = shuffle(getDueReviewIds()).slice(0, Math.ceil(count / 2));
+  const selected = await resolveQuestionsByIds(dueIds);
+  const used = new Set(selected.map((q) => q.id));
+
+  // Pull fresh questions from latest 5 years (v6 syllabus) + current phase category
   const phaseIdx = getCurrentPhaseIndex();
   const plan = STUDY_PLANS[state.planDays] || STUDY_PLANS[45];
   const focus = plan.phases[phaseIdx]?.focus || 'all';
 
+  let pool = [];
+  if (pastStore.index.length > 0) {
+    const latestIds = pastStore.index.slice(0, 5).map((e) => e.examId);
+    const exams = await loadPastExams(latestIds);
+    pool = exams.flatMap((e) => e.questions);
+  }
+  pool = [...pool, ...ORIGINAL_QUESTIONS];
+
   const unseenFocus = shuffle(
-    ALL_QUESTIONS.filter(
-      (q) => !used.has(q.id) && !state.questionStats[q.id] && (focus === 'all' || q.category === focus)
-    )
+    pool.filter((q) => !used.has(q.id) && !state.questionStats[q.id] && (focus === 'all' || q.category === focus))
   );
   for (const q of unseenFocus) {
     if (selected.length >= count) break;
@@ -313,29 +409,22 @@ function buildRecommendedSet(count = 10) {
     used.add(q.id);
   }
 
-  // Fill with any other unseen
-  const unseenOther = shuffle(
-    ALL_QUESTIONS.filter((q) => !used.has(q.id) && !state.questionStats[q.id])
-  );
-  for (const q of unseenOther) {
+  const unseenAny = shuffle(pool.filter((q) => !used.has(q.id) && !state.questionStats[q.id]));
+  for (const q of unseenAny) {
     if (selected.length >= count) break;
     selected.push(q);
     used.add(q.id);
   }
 
-  // Finally fill with lowest accuracy / oldest questions
-  const remaining = shuffle(ALL_QUESTIONS.filter((q) => !used.has(q.id))).sort((a, b) => {
-    const sa = state.questionStats[a.id];
-    const sb = state.questionStats[b.id];
-    return (sa?.streak || 0) - (sb?.streak || 0);
-  });
-  for (const q of remaining) {
+  const fallback = shuffle(pool.filter((q) => !used.has(q.id)));
+  for (const q of fallback) {
     if (selected.length >= count) break;
     selected.push(q);
     used.add(q.id);
   }
 
-  return selected;
+  ui.loadingMsg = null;
+  startPractice(`今日のおすすめ ${selected.length}問`, selected);
 }
 
 // ==================== Toast & Theme ====================
@@ -383,11 +472,13 @@ function renderHome() {
   const daysLeft = getDaysUntilExam();
   const streak = getStreakDays();
   const todayStats = state.dailyLog[todayKey()] || { answered: 0, correct: 0 };
-  const dueCount = getDueReviewQuestions().length;
+  const dueCount = getDueReviewIds().length;
   const nextUnit = getNextRecommendedUnit();
   const proj = getOverallProjection();
   const currentPhase = getCurrentPhaseIndex();
   const completedCount = state.completedUnits.length;
+  const totalPool = getTotalQuestionPoolCount();
+  const pastExamCount = pastStore.index.length;
 
   const daysLeftText = daysLeft > 0 ? `あと${daysLeft}日` : daysLeft === 0 ? '今日が本番' : '目標日超過';
   const dailyGoalPct = Math.min(100, Math.round((todayStats.answered / plan.dailyQuestions) * 100));
@@ -395,8 +486,8 @@ function renderHome() {
   const renderCategoryBar = (catKey, stats) => {
     const cat = CATEGORIES[catKey];
     const width = Math.min(100, Math.round((stats.projectedScore / 1000) * 100));
-    const dangerNote =
-      stats.attempted >= 4 && stats.projectedScore < 300
+    const note =
+      stats.attempted >= 5 && stats.projectedScore < 300
         ? '（足切り注意）'
         : stats.projectedScore >= 600
           ? '（合格圏）'
@@ -404,8 +495,8 @@ function renderHome() {
     return `
       <div class="bar-row">
         <div class="bar-meta">
-          <span><strong>${cat.shortName}</strong> <span class="muted">解答 ${stats.attempted}/${stats.total}問</span></span>
-          <span class="tabular"><strong>${stats.projectedScore}点</strong> <span class="muted">${dangerNote}</span></span>
+          <span><strong>${cat.shortName}</strong> <span class="muted">解答 ${stats.attempted}問・正答率 ${stats.accuracy}%</span></span>
+          <span class="tabular"><strong>${stats.projectedScore}点</strong> <span class="muted">${note}</span></span>
         </div>
         <div class="bar-track" aria-label="${cat.name} 予測スコア ${stats.projectedScore}点">
           <div class="bar-fill" style="width:${width}%; background-color: var(${cat.colorVar});"></div>
@@ -421,7 +512,7 @@ function renderHome() {
       <div class="page-header">
         <div>
           <h1 class="page-title">今日の合格ワークベンチ</h1>
-          <p class="page-sub">${escapeHtml(plan.label)}（${dayNum}日目・1日目安 ${plan.dailyMinutes}）。毎日の講義と復習を回して600点超えを固めます。</p>
+          <p class="page-sub">${escapeHtml(plan.label)}（${dayNum}日目・1日目安 ${plan.dailyMinutes}）。IPA公式過去問 ${pastExamCount}回分＋オリジナル基礎の計${totalPool.toLocaleString()}問を収録しています。</p>
         </div>
         <div class="segmented" role="tablist" aria-label="学習コース切替">
           ${[30, 45, 60]
@@ -442,8 +533,8 @@ function renderHome() {
             <p class="muted-on-dark" style="margin:0;">
               ${
                 dueCount > 0
-                  ? `復習期限の問題が${dueCount}問あります。復習と新規問題をミックスした${plan.dailyQuestions}問セットで定着させましょう。`
-                  : `現在のフェーズに合わせた未解答問題を中心に${plan.dailyQuestions}問を自動編成しました。`
+                  ? `復習期限の問題が${dueCount}問あります。復習と最新シラバス過去問（令和4〜8年度）を組み合わせた${plan.dailyQuestions}問セットで定着させましょう。`
+                  : `最新シラバス公式過去問（令和4〜8年度）の未解答問題から${plan.dailyQuestions}問を自動編成します。`
               }
             </p>
           </div>
@@ -484,11 +575,11 @@ function renderHome() {
           </div>
           <p class="small-text muted" style="margin:0;">
             ${
-              proj.totalAttempted < 20
-                ? `まずは20問以上解くと予測スコアの精度が上がります（現在 ${proj.totalAttempted}/120問 解答済み）。`
+              proj.totalAttempted < 25
+                ? `まずは25問以上解くと予測スコアの精度が上がります（現在 ${proj.totalAttempted.toLocaleString()} / ${totalPool.toLocaleString()}問 解答済み）。`
                 : proj.passReady
-                  ? '全分野とも足切りを超え、合格安全圏に入っています。本番模試で時間配分を確認しましょう。'
-                  : '縦の目盛りは300点（足切り）と600点（合格目安）です。低い分野の講義と復習を優先すると最短で伸びます。'
+                  ? `全分野とも足切りを超え、合格圏に入っています（解答済 ${proj.totalAttempted.toLocaleString()}問）。本番模試で時間配分を確認しましょう。`
+                  : `縦の目盛りは300点（足切り）と600点（合格目安）です（解答済 ${proj.totalAttempted.toLocaleString()}問）。低い分野から優先的に伸ばしましょう。`
             }
           </p>
         </div>
@@ -521,11 +612,11 @@ function renderHome() {
           </li>
           <li class="task-row">
             <div class="task-info">
-              <p class="task-title">本番CBT形式の模擬試験で実力チェック</p>
+              <p class="task-title">本番CBT形式の過去問模試で実力チェック</p>
               <p class="task-desc">${
                 state.mockHistory.length > 0
                   ? `直近の模試スコア：${state.mockHistory[0].totalScore}点（${state.mockHistory[0].passed ? '合格判定' : 'あと一歩'}）`
-                  : '週1回ミニ模試（25問・30分）を解くと、本番の時間感覚が身につきます。'
+                  : '最新年度の本番100問模試やミニ25問模試で時間感覚を養いましょう。'
               }</p>
             </div>
             <button type="button" class="btn-secondary" data-action="goto-tab" data-target="mock">
@@ -576,7 +667,7 @@ function renderLessons() {
       <div class="page-header">
         <div>
           <h1 class="page-title">3分要点レッスン</h1>
-          <p class="page-sub">全18単元。まずは各単元のたとえ話とひっかけ注意点を読んでから演習へ進むと、初見でもスッと解けます。</p>
+          <p class="page-sub">全18単元。過去問に入る前に各単元のイメージとひっかけ注意点を読んでおくと、初見でも解ける問題が一気に増えます。</p>
         </div>
         <div class="segmented" role="tablist" aria-label="分野フィルタ">
           ${[
@@ -600,13 +691,13 @@ function renderLessons() {
           .map((u) => {
             const done = state.completedUnits.includes(u.id);
             const cat = CATEGORIES[u.category];
-            const qs = ALL_QUESTIONS.filter((q) => q.unitId === u.id);
+            const qs = ORIGINAL_QUESTIONS.filter((q) => q.unitId === u.id);
             const solved = qs.filter((q) => state.questionStats[q.id]?.attempts > 0).length;
             return `
               <button type="button" class="unit-row cat-${u.category}" data-action="open-unit" data-unit="${u.id}">
                 <div class="task-info">
                   <p class="task-title">${escapeHtml(u.title)}</p>
-                  <p class="task-desc">${escapeHtml(cat.shortName)}・約${u.readMinutes}分・演習 ${solved}/${qs.length}問解答</p>
+                  <p class="task-desc">${escapeHtml(cat.shortName)}・約${u.readMinutes}分・基礎演習 ${solved}/${qs.length}問解答</p>
                 </div>
                 <span class="unit-status ${done ? 'is-done' : 'muted'}">
                   ${done ? '✓ 読了' : '読む →'}
@@ -625,7 +716,7 @@ function renderUnitDetail(unitId) {
   if (!unit) return renderLessons();
   const cat = CATEGORIES[unit.category];
   const done = state.completedUnits.includes(unit.id);
-  const unitQuestions = ALL_QUESTIONS.filter((q) => q.unitId === unit.id);
+  const unitQuestions = ORIGINAL_QUESTIONS.filter((q) => q.unitId === unit.id);
   const idx = UNITS.findIndex((u) => u.id === unit.id);
   const nextUnit = UNITS[idx + 1];
 
@@ -634,7 +725,7 @@ function renderUnitDetail(unitId) {
       <div>
         <button type="button" class="text-action" data-action="close-unit">← 単元一覧へ戻る</button>
         <h1 class="page-title" style="margin-top:8px;">${escapeHtml(unit.title)}</h1>
-        <p class="page-sub">${escapeHtml(cat.name)}・読了目安 約${unit.readMinutes}分・対応問題 ${unitQuestions.length}問</p>
+        <p class="page-sub">${escapeHtml(cat.name)}・読了目安 約${unit.readMinutes}分・基礎確認問題 ${unitQuestions.length}問</p>
       </div>
 
       <div class="panel stack-md">
@@ -693,7 +784,7 @@ function renderUnitDetail(unitId) {
                 : ''
             }
             <button type="button" class="btn-primary" data-action="practice-unit" data-unit="${unit.id}">
-              この単元の演習を解く（${unitQuestions.length}問）
+              この単元の基礎問題を解く（${unitQuestions.length}問）
             </button>
           </div>
         </div>
@@ -726,24 +817,44 @@ function renderPractice() {
     return ui.practice.finished ? renderPracticeSummary() : renderPracticeQuestion();
   }
 
-  const dueCount = getDueReviewQuestions().length;
-  const calcCount = ALL_QUESTIONS.filter((q) => q.tags.includes('計算') || q.tags.includes('疑似言語')).length;
-  const latestCount = ALL_QUESTIONS.filter((q) => q.tags.includes('生成AI') || q.tags.includes('セキュリティ') || q.tags.includes('最新')).length;
+  const dueCount = getDueReviewIds().length;
+  const pastTotal = pastStore.index.reduce((a, e) => a + (e.count || 0), 0);
+  const explainedTotal = pastStore.index.reduce((a, e) => a + (e.explained || 0), 0);
 
   return `
     <div class="stack-lg">
       <div class="page-header">
         <div>
-          <h1 class="page-title">4択トレーニング演習</h1>
-          <p class="page-sub">全120問（ストラテジ42・マネジメント24・テクノロジ54）。1問ごとに4選択肢すべての解説を確認できます。</p>
+          <h1 class="page-title">過去問＆基礎トレーニング</h1>
+          <p class="page-sub">IPA公式過去問 ${pastStore.index.length}回分（${pastTotal.toLocaleString()}問・解説付 ${explainedTotal.toLocaleString()}問）＋オリジナル基礎120問を収録。</p>
+        </div>
+        <div class="segmented" role="tablist" aria-label="問題ソース切替">
+          <button type="button" class="segmented-item ${ui.practiceSource === 'past' ? 'is-active' : ''}" data-action="set-practice-source" data-src="past">
+            IPA公式過去問（${pastTotal.toLocaleString()}問）
+          </button>
+          <button type="button" class="segmented-item ${ui.practiceSource === 'original' ? 'is-active' : ''}" data-action="set-practice-source" data-src="original">
+            オリジナル基礎（120問）
+          </button>
         </div>
       </div>
 
+      ${
+        ui.practiceSource === 'past'
+          ? renderPastPracticeMenu(dueCount, pastTotal)
+          : renderOriginalPracticeMenu(dueCount)
+      }
+    </div>
+  `;
+}
+
+function renderPastPracticeMenu(dueCount, pastTotal) {
+  return `
+    <div class="stack-lg">
       <div class="mode-list">
-        <button type="button" class="mode-card" data-action="start-recommended">
+        <button type="button" class="mode-card" data-action="start-past-preset" data-scope="latest5" data-count="10">
           <div>
-            <h2 class="section-heading" style="margin-bottom:6px;">今日のおすすめ10問</h2>
-            <p class="small-text muted" style="margin:0;">復習期限の問題と現在フェーズの未解答問題をバランスよく組み合わせます。</p>
+            <h2 class="section-heading" style="margin-bottom:6px;">最新シラバス過去問 10問（おすすめ）</h2>
+            <p class="small-text muted" style="margin:0;">令和4〜8年度（500問）から未解答優先で出題。生成AIや最新法務を含む現行傾向を最短で攻略します。</p>
           </div>
           <span class="text-action">すぐ始める →</span>
         </button>
@@ -751,66 +862,201 @@ function renderPractice() {
         <button type="button" class="mode-card" data-action="start-review">
           <div>
             <h2 class="section-heading" style="margin-bottom:6px;">忘却曲線・復習キュー（${dueCount}問）</h2>
-            <p class="small-text muted" style="margin:0;">過去に間違えた問題や「あやふや」チェックを付けた問題だけを集中的に潰します。</p>
+            <p class="small-text muted" style="margin:0;">過去問・オリジナル基礎で間違えた問題や「あやふや」チェックを付けた問題を集中的に復習します。</p>
           </div>
           <span class="text-action">${dueCount > 0 ? '復習を始める →' : '現在キューは空です'}</span>
         </button>
 
-        <button type="button" class="mode-card" data-action="start-quick">
+        <button type="button" class="mode-card" data-action="start-past-preset" data-scope="all29" data-count="10">
           <div>
-            <h2 class="section-heading" style="margin-bottom:6px;">スキマ3分 クイック5問</h2>
-            <p class="small-text muted" style="margin:0;">移動中や休憩時間に全分野からサクッと5問だけ解きます。</p>
+            <h2 class="section-heading" style="margin-bottom:6px;">全29回ミックス 10問（${pastTotal.toLocaleString()}問）</h2>
+            <p class="small-text muted" style="margin:0;">平成21年春〜令和8年度の全2,900問からランダムに出題。圧倒的な演習量で知識を盤石にします。</p>
           </div>
-          <span class="text-action">5問スタート →</span>
+          <span class="text-action">ランダム挑戦 →</span>
         </button>
 
-        <button type="button" class="mode-card" data-action="start-calc">
+        <button type="button" class="mode-card" data-action="start-past-preset" data-scope="2026r08" data-count="100">
           <div>
-            <h2 class="section-heading" style="margin-bottom:6px;">計算・疑似言語 特訓（${calcCount}問）</h2>
-            <p class="small-text muted" style="margin:0;">損益分岐点・稼働率・クリティカルパス・2進数・伝送時間・疑似言語トレースを攻略。</p>
+            <h2 class="section-heading" style="margin-bottom:6px;">最新 令和8年度 公開問題（100問通し）</h2>
+            <p class="small-text muted" style="margin:0;">最新のIPA公開問題100問を問1から順に解説つきで解き進めます。</p>
           </div>
-          <span class="text-action">計算を攻略する →</span>
+          <span class="text-action">問1から解く →</span>
         </button>
+      </div>
 
-        <button type="button" class="mode-card" data-action="start-latest">
-          <div>
-            <h2 class="section-heading" style="margin-bottom:6px;">生成AI・セキュリティ重点（${latestCount}問）</h2>
-            <p class="small-text muted" style="margin:0;">最新シラバスで配点が高い生成AI（RAG・ハルシネーション）とセキュリティを集中演習。</p>
-          </div>
-          <span class="text-action">重点演習を始める →</span>
-        </button>
-
-        <div class="panel" style="display:flex; flex-direction:column; justify-content:space-between; gap:14px;">
-          <div>
-            <h2 class="section-heading" style="margin-bottom:6px;">分野・単元を選んで演習</h2>
-            <p class="small-text muted" style="margin:0 0 12px;">苦手な単元だけをピンポイントで総ざらいできます。</p>
-            <select class="field-select" id="practiceUnitSelect" aria-label="分野または単元を選択">
-              <option value="cat:strategy">ストラテジ系 すべて（42問）</option>
-              <option value="cat:management">マネジメント系 すべて（24問）</option>
-              <option value="cat:technology">テクノロジ系 すべて（54問）</option>
-              ${UNITS.map((u) => {
-                const n = ALL_QUESTIONS.filter((q) => q.unitId === u.id).length;
-                return `<option value="unit:${u.id}">${escapeHtml(CATEGORIES[u.category].shortName)}：${escapeHtml(u.title)}（${n}問）</option>`;
-              }).join('')}
-            </select>
-          </div>
-          <button type="button" class="btn-primary" data-action="start-selected-scope" style="align-self:flex-start;">
-            選んだ範囲で開始
-          </button>
+      <section class="panel stack-md">
+        <div>
+          <h2 class="section-heading" style="margin-bottom:4px;">年度・分野・キーワードで細かく選ぶ</h2>
+          <p class="small-text muted" style="margin:0;">全29回（平成21年春〜令和8年度）のどの回も1問目から通し演習・ランダム演習・キーワード抽出ができます。</p>
         </div>
+
+        <div class="past-picker-grid">
+          <select class="field-select" id="pastExamPick" aria-label="対象年度を選択">
+            <option value="latest5" ${ui.pastExamPick === 'latest5' ? 'selected' : ''}>最新5年まとめ（令和4〜8年度・500問）</option>
+            <option value="reiwa" ${ui.pastExamPick === 'reiwa' ? 'selected' : ''}>令和すべて（令和元〜8年度・800問）</option>
+            <option value="all29" ${ui.pastExamPick === 'all29' ? 'selected' : ''}>全29回すべて（平成21〜令和8・2,900問）</option>
+            ${pastStore.index
+              .map(
+                (e) =>
+                  `<option value="${e.examId}" ${ui.pastExamPick === e.examId ? 'selected' : ''}>${escapeHtml(e.title)}（${e.count}問）</option>`
+              )
+              .join('')}
+          </select>
+
+          <select class="field-select" id="pastCatPick" aria-label="分野を選択">
+            <option value="all" ${ui.pastCatPick === 'all' ? 'selected' : ''}>全分野</option>
+            <option value="strategy" ${ui.pastCatPick === 'strategy' ? 'selected' : ''}>ストラテジ系のみ</option>
+            <option value="management" ${ui.pastCatPick === 'management' ? 'selected' : ''}>マネジメント系のみ</option>
+            <option value="technology" ${ui.pastCatPick === 'technology' ? 'selected' : ''}>テクノロジ系のみ</option>
+          </select>
+
+          <select class="field-select" id="pastCountPick" aria-label="出題数を選択">
+            <option value="10" ${ui.pastCountPick === '10' ? 'selected' : ''}>10問（ランダム）</option>
+            <option value="20" ${ui.pastCountPick === '20' ? 'selected' : ''}>20問（ランダム）</option>
+            <option value="50" ${ui.pastCountPick === '50' ? 'selected' : ''}>50問（ランダム）</option>
+            <option value="all_seq" ${ui.pastCountPick === 'all_seq' ? 'selected' : ''}>全問（問番号順）</option>
+          </select>
+        </div>
+
+        <div>
+          <input type="search" class="field-input" id="pastKeywordInput" value="${escapeHtml(ui.pastKeyword)}" placeholder="任意：キーワードで絞り込む（例：生成AI、損益分岐点、SQL、ランサムウェア、暗号）" aria-label="過去問キーワード検索">
+        </div>
+
+        <div>
+          <button type="button" class="btn-primary" data-action="start-past-custom">この条件で過去問を開始</button>
+        </div>
+      </section>
+    </div>
+  `;
+}
+
+function renderOriginalPracticeMenu(dueCount) {
+  const calcCount = ORIGINAL_QUESTIONS.filter((q) => q.tags.includes('計算') || q.tags.includes('疑似言語')).length;
+  const latestCount = ORIGINAL_QUESTIONS.filter((q) => q.tags.includes('生成AI') || q.tags.includes('セキュリティ') || q.tags.includes('最新')).length;
+
+  return `
+    <div class="mode-list">
+      <button type="button" class="mode-card" data-action="start-orig-quick">
+        <div>
+          <h2 class="section-heading" style="margin-bottom:6px;">オリジナル基礎 10問ミックス</h2>
+          <p class="small-text muted" style="margin:0;">全4選択肢ごとの丁寧な解説つき。初学者が用語の土台を固めるのに最適です。</p>
+        </div>
+        <span class="text-action">すぐ始める →</span>
+      </button>
+
+      <button type="button" class="mode-card" data-action="start-review">
+        <div>
+          <h2 class="section-heading" style="margin-bottom:6px;">忘却曲線・復習キュー（${dueCount}問）</h2>
+          <p class="small-text muted" style="margin:0;">過去に間違えた問題・あやふや問題だけを集中的にリベンジします。</p>
+        </div>
+        <span class="text-action">${dueCount > 0 ? '復習を始める →' : '現在キューは空です'}</span>
+      </button>
+
+      <button type="button" class="mode-card" data-action="start-calc">
+        <div>
+          <h2 class="section-heading" style="margin-bottom:6px;">計算・疑似言語 特訓（${calcCount}問）</h2>
+          <p class="small-text muted" style="margin:0;">損益分岐点・稼働率・クリティカルパス・2進数・伝送時間・疑似言語トレースを攻略。</p>
+        </div>
+        <span class="text-action">計算を攻略する →</span>
+      </button>
+
+      <button type="button" class="mode-card" data-action="start-latest">
+        <div>
+          <h2 class="section-heading" style="margin-bottom:6px;">生成AI・セキュリティ重点（${latestCount}問）</h2>
+          <p class="small-text muted" style="margin:0;">最新シラバスの頻出テーマ（RAG・ハルシネーション・ゼロトラスト・暗号）を集中演習。</p>
+        </div>
+        <span class="text-action">重点演習を始める →</span>
+      </button>
+
+      <div class="panel" style="grid-column: 1 / -1; display:flex; flex-direction:column; gap:14px;">
+        <div>
+          <h2 class="section-heading" style="margin-bottom:6px;">単元を選んで基礎演習</h2>
+          <select class="field-select" id="practiceUnitSelect" aria-label="分野または単元を選択">
+            <option value="cat:strategy">ストラテジ系 すべて（42問）</option>
+            <option value="cat:management">マネジメント系 すべて（24問）</option>
+            <option value="cat:technology">テクノロジ系 すべて（54問）</option>
+            ${UNITS.map((u) => {
+              const n = ORIGINAL_QUESTIONS.filter((q) => q.unitId === u.id).length;
+              return `<option value="unit:${u.id}">${escapeHtml(CATEGORIES[u.category].shortName)}：${escapeHtml(u.title)}（${n}問）</option>`;
+            }).join('')}
+          </select>
+        </div>
+        <button type="button" class="btn-primary" data-action="start-selected-scope" style="align-self:flex-start;">
+          選んだ範囲で開始
+        </button>
       </div>
     </div>
+  `;
+}
+
+function renderQuestionBodyHtml(q) {
+  if (q.isPast) {
+    const leadHtml = q.leadObj
+      ? `
+        <details class="lead-details" open>
+          <summary>中問の共通問題文（${escapeHtml(q.leadObj.range)}）を開く／閉じる</summary>
+          <div class="past-img-wrap">
+            <img class="past-img" src="${escapeHtml(q.leadObj.img)}" alt="${escapeHtml(q.examTitle)} 共通問題文" loading="eager">
+          </div>
+        </details>`
+      : '';
+    return `
+      ${leadHtml}
+      <div class="past-img-wrap">
+        <img class="past-img" src="${escapeHtml(q.img)}" alt="${escapeHtml(q.examTitle)} 問${q.num}" loading="eager">
+      </div>
+    `;
+  }
+  return `
+    <p class="question-text">${escapeHtml(q.question)}</p>
+    ${q.code ? `<pre class="code-block">${escapeHtml(q.code)}</pre>` : ''}
   `;
 }
 
 function renderPracticeQuestion() {
   const sess = ui.practice;
   const q = sess.questions[sess.index];
-  const unit = UNIT_MAP.get(q.unitId);
-  const cat = CATEGORIES[q.category];
+  const unit = q.unitId ? UNIT_MAP.get(q.unitId) : null;
+  const cat = CATEGORIES[q.category] || CATEGORIES.technology;
   const answered = sess.selected !== null;
-  const isCorrect = answered && sess.selected === q.answer;
+  const isCorrect = answered && isCorrectChoice(q, sess.selected);
   const stat = state.questionStats[q.id];
+
+  const choicesHtml = q.isPast
+    ? `
+      <div class="choices-grid-4">
+        ${CHOICE_LABELS.map((label, idx) => {
+          let cls = '';
+          if (answered) {
+            if (isCorrectChoice(q, idx)) cls = 'is-correct';
+            else if (idx === sess.selected) cls = 'is-wrong';
+          }
+          return `
+            <button type="button" class="choice-btn is-compact ${cls}" data-action="answer-practice" data-choice="${idx}" ${answered ? 'disabled' : ''}>
+              <span class="choice-label">${label}</span>
+              <span>${label}を選ぶ</span>
+            </button>
+          `;
+        }).join('')}
+      </div>`
+    : `
+      <div class="choices-list">
+        ${q.choices
+          .map((choice, idx) => {
+            let cls = '';
+            if (answered) {
+              if (isCorrectChoice(q, idx)) cls = 'is-correct';
+              else if (idx === sess.selected) cls = 'is-wrong';
+            }
+            return `
+              <button type="button" class="choice-btn ${cls}" data-action="answer-practice" data-choice="${idx}" ${answered ? 'disabled' : ''}>
+                <span class="choice-label">${CHOICE_LABELS[idx]}</span>
+                <span>${escapeHtml(choice)}</span>
+              </button>
+            `;
+          })
+          .join('')}
+      </div>`;
 
   return `
     <div class="quiz-shell stack-md">
@@ -826,43 +1072,35 @@ function renderPracticeQuestion() {
 
       <div class="panel">
         <p class="small-text muted" style="margin:0 0 10px;">
-          ${escapeHtml(cat.name)} / ${escapeHtml(unit ? unit.title : '')}
+          ${escapeHtml(cat.name)} / ${escapeHtml(q.isPast ? `${q.examTitle} 問${q.num}` : unit ? unit.title : '')}
         </p>
-        <p class="question-text">${escapeHtml(q.question)}</p>
-        ${q.code ? `<pre class="code-block">${escapeHtml(q.code)}</pre>` : ''}
 
-        <div class="choices-list">
-          ${q.choices
-            .map((choice, idx) => {
-              let cls = '';
-              if (answered) {
-                if (idx === q.answer) cls = 'is-correct';
-                else if (idx === sess.selected) cls = 'is-wrong';
-              }
-              return `
-                <button type="button" class="choice-btn ${cls}" data-action="answer-practice" data-choice="${idx}" ${answered ? 'disabled' : ''}>
-                  <span class="choice-label">${CHOICE_LABELS[idx]}</span>
-                  <span>${escapeHtml(choice)}</span>
-                </button>
-              `;
-            })
-            .join('')}
-        </div>
+        ${renderQuestionBodyHtml(q)}
+        ${choicesHtml}
 
         ${
           answered
             ? `
             <div class="explanation-box">
               <div class="result-banner ${isCorrect ? 'is-correct' : 'is-wrong'}">
-                ${isCorrect ? '正解！' : `不正解（正解は「${CHOICE_LABELS[q.answer]}」）`}
+                ${isCorrect ? '正解！' : `不正解（正解は「${formatCorrectLabels(q)}」）`}
               </div>
-              <p style="margin:0 0 10px;">${escapeHtml(q.explanation)}</p>
-              <ul class="choice-notes">
-                ${q.choiceNotes.map((note) => `<li>${escapeHtml(note)}</li>`).join('')}
-              </ul>
-              <div class="tip-box">
-                <strong>覚えるコツ：</strong>${escapeHtml(q.tip)}
-              </div>
+              ${
+                q.explanation
+                  ? `<p style="margin:0 0 10px;">${escapeHtml(q.explanation)}</p>`
+                  : `<p class="muted" style="margin:0 0 10px;">公式正解は「${formatCorrectLabels(q)}」です。問題画像とあわせて確認してください。</p>`
+              }
+              ${
+                Array.isArray(q.choiceNotes) && q.choiceNotes.length > 0
+                  ? `<ul class="choice-notes">${q.choiceNotes.map((note) => `<li>${escapeHtml(note)}</li>`).join('')}</ul>`
+                  : ''
+              }
+              ${
+                q.tip
+                  ? `<div class="tip-box"><strong>覚えるコツ：</strong>${escapeHtml(q.tip)}</div>`
+                  : ''
+              }
+              ${q.source ? `<p class="source-caption">${escapeHtml(q.source)}</p>` : ''}
               <div class="quiz-footer">
                 <label class="switch-label">
                   <input type="checkbox" class="switch-input" data-action="toggle-unsure" data-qid="${q.id}" ${stat?.unsure ? 'checked' : ''}>
@@ -895,9 +1133,9 @@ function renderPracticeSummary() {
           <p class="page-sub" style="margin:0;">
             ${
               pct >= 80
-                ? '素晴らしい定着度です。この調子で次の単元や模試へ進みましょう。'
+                ? '素晴らしい定着度です。この調子で次の年度や模試へ進みましょう。'
                 : pct >= 60
-                  ? '合格ライン圏内です。間違えた問題を復習キューで1回解き直せば確実になります。'
+                  ? '合格ライン圏内です。間違えた問題を復習キューで解き直せば確実になります。'
                   : 'ここで間違えた問題はすべて復習キューに登録済みです。解説を読んだ今が一番伸びる瞬間です。'
             }
           </p>
@@ -929,12 +1167,14 @@ function renderPracticeSummary() {
             <ul class="task-list">
               ${wrongIds
                 .map((id) => {
-                  const q = QUESTION_MAP.get(id);
+                  const q = getQuestionById(id);
+                  if (!q) return '';
+                  const headline = q.isPast ? `${q.examTitle} 問${q.num}` : q.question;
                   return `
                     <li class="task-row" style="align-items:flex-start;">
                       <div class="task-info">
-                        <p class="task-title">${escapeHtml(q.question)}</p>
-                        <p class="task-desc">正解：${CHOICE_LABELS[q.answer]}「${escapeHtml(q.choices[q.answer])}」／ コツ：${escapeHtml(q.tip)}</p>
+                        <p class="task-title">${escapeHtml(headline)}</p>
+                        <p class="task-desc">正解：${formatCorrectLabels(q)}${q.explanation ? ` ／ ${escapeHtml(q.explanation)}` : ''}</p>
                       </div>
                     </li>`;
                 })
@@ -948,30 +1188,59 @@ function renderPracticeSummary() {
 }
 
 // ==================== View: Mock Exam ====================
-function startMockExam(mode) {
-  const isFull = mode === 'full';
-  const counts = isFull
-    ? { strategy: 35, management: 20, technology: 45 }
-    : { strategy: 9, management: 5, technology: 11 };
+async function startMockExam(mode, examId = null) {
+  ui.loadingMsg = '模擬試験の問題を準備中...';
+  render();
+  await ensurePastIndex();
 
-  const picked = [
-    ...shuffle(STRATEGY_QUESTIONS).slice(0, counts.strategy),
-    ...shuffle(MANAGEMENT_QUESTIONS).slice(0, counts.management),
-    ...shuffle(TECHNOLOGY_QUESTIONS).slice(0, counts.technology),
-  ];
+  let picked = [];
+  let title = '';
+  let totalSec = 30 * 60;
 
+  if (mode === 'exam' && examId) {
+    const exam = await loadPastExam(examId);
+    picked = [...exam.questions];
+    title = `${exam.title} 公開問題 本番模試（100問・120分）`;
+    totalSec = 120 * 60;
+  } else {
+    const isFull = mode === 'full';
+    const counts = isFull
+      ? { strategy: 35, management: 20, technology: 45 }
+      : { strategy: 9, management: 5, technology: 11 };
+
+    let pool = [];
+    if (pastStore.index.length > 0) {
+      const latestIds = pastStore.index.slice(0, 5).map((e) => e.examId);
+      const exams = await loadPastExams(latestIds);
+      pool = exams.flatMap((e) => e.questions);
+    } else {
+      pool = ORIGINAL_QUESTIONS;
+    }
+
+    picked = [
+      ...shuffle(pool.filter((q) => q.category === 'strategy')).slice(0, counts.strategy),
+      ...shuffle(pool.filter((q) => q.category === 'management')).slice(0, counts.management),
+      ...shuffle(pool.filter((q) => q.category === 'technology')).slice(0, counts.technology),
+    ];
+    title = isFull
+      ? '最新過去問 フル模擬試験（100問・120分）'
+      : '最新過去問 ミニ模擬試験（25問・30分）';
+    totalSec = isFull ? 120 * 60 : 30 * 60;
+  }
+
+  ui.loadingMsg = null;
   stopMockTimer();
   ui.mockResult = null;
   ui.mockShowNavigator = false;
   ui.mock = {
     mode,
-    title: isFull ? '本番フル模擬試験（100問・120分）' : 'ミニ模擬試験（25問・30分）',
+    title,
     questions: picked,
     answers: new Array(picked.length).fill(null),
     flags: new Array(picked.length).fill(false),
     index: 0,
-    remainingSec: isFull ? 120 * 60 : 30 * 60,
-    totalSec: isFull ? 120 * 60 : 30 * 60,
+    remainingSec: totalSec,
+    totalSec,
     finished: false,
   };
 
@@ -1017,18 +1286,18 @@ function finishMockExam(timedOut = false) {
 
   m.questions.forEach((q, idx) => {
     const userAns = m.answers[idx];
-    const ok = userAns === q.answer;
+    const ok = userAns !== null && isCorrectChoice(q, userAns);
     byCat[q.category].total += 1;
     if (ok) byCat[q.category].correct += 1;
-    recordAnswer(q.id, ok, false);
+    recordAnswer(q, ok, false);
     if (!ok) {
       wrongItems.push({ q, userAns, num: idx + 1 });
     }
   });
 
-  const stScore = Math.round((byCat.strategy.correct / byCat.strategy.total) * 1000);
-  const mgScore = Math.round((byCat.management.correct / byCat.management.total) * 1000);
-  const tcScore = Math.round((byCat.technology.correct / byCat.technology.total) * 1000);
+  const stScore = byCat.strategy.total ? Math.round((byCat.strategy.correct / byCat.strategy.total) * 1000) : 0;
+  const mgScore = byCat.management.total ? Math.round((byCat.management.correct / byCat.management.total) * 1000) : 0;
+  const tcScore = byCat.technology.total ? Math.round((byCat.technology.correct / byCat.technology.total) * 1000) : 0;
   const totalCorrect = byCat.strategy.correct + byCat.management.correct + byCat.technology.correct;
   const totalScore = Math.round((totalCorrect / m.questions.length) * 1000);
   const passed = totalScore >= 600 && stScore >= 300 && mgScore >= 300 && tcScore >= 300;
@@ -1048,7 +1317,7 @@ function finishMockExam(timedOut = false) {
   };
 
   state.mockHistory.unshift(entry);
-  state.mockHistory = state.mockHistory.slice(0, 20);
+  state.mockHistory = state.mockHistory.slice(0, 30);
   saveState();
 
   ui.mockResult = { ...entry, wrongItems, timedOut };
@@ -1066,39 +1335,59 @@ function renderMock() {
       <div class="page-header">
         <div>
           <h1 class="page-title">本番CBT模擬試験</h1>
-          <p class="page-sub">本番と同じ出題比率（ストラテジ35%・マネジメント20%・テクノロジ45%）と合格基準（総合600点かつ各分野300点）で実力を判定します。</p>
+          <p class="page-sub">IPA公式過去問を使って、本番と同じ合格基準（総合600点以上 かつ 全3分野300点以上）で実力を判定します。</p>
         </div>
       </div>
 
       <div class="panel stack-md">
         <div class="score-header">
           <h2 class="section-heading" style="margin:0;">模試モードを選ぶ</h2>
-          <div class="segmented" role="tablist" aria-label="模試サイズ選択">
+          <div class="segmented" role="tablist" aria-label="模試モード選択">
             <button type="button" class="segmented-item ${ui.mockMode === 'mini' ? 'is-active' : ''}" data-action="select-mock-mode" data-mode="mini">
               ミニ模試（25問・30分）
             </button>
             <button type="button" class="segmented-item ${ui.mockMode === 'full' ? 'is-active' : ''}" data-action="select-mock-mode" data-mode="full">
-              フル模試（100問・120分）
+              最新ランダム（100問・120分）
+            </button>
+            <button type="button" class="segmented-item ${ui.mockMode === 'exam' ? 'is-active' : ''}" data-action="select-mock-mode" data-mode="exam">
+              年度別そのまま（100問）
             </button>
           </div>
         </div>
 
         ${
           ui.mockMode === 'mini'
-            ? `
-            <p style="margin:0;">ストラテジ9問・マネジメント5問・テクノロジ11問の計25問を制限時間30分で解きます。週末の定着確認や、学習中盤の実力チェックに最適です。</p>`
-            : `
-            <p style="margin:0;">本番と全く同じ配分（ストラテジ35問・マネジメント20問・テクノロジ45問＝計100問）を120分で解き切ります。試験1〜2週間前の総仕上げに使ってください。</p>`
+            ? `<p style="margin:0;">令和4〜8年度の公式過去問から本番比率（ストラテジ9・マネジメント5・テクノロジ11＝計25問）で出題します。週末の実力測定に最適です。</p>`
+            : ui.mockMode === 'full'
+              ? `<p style="margin:0;">令和4〜8年度の公式過去問から本番と同じ配分（ストラテジ35・マネジメント20・テクノロジ45＝計100問）を120分で解き切ります。</p>`
+              : `
+                <div class="stack-sm">
+                  <p style="margin:0;">指定した年度のIPA公式公開問題100問を、問1〜問100までそのまま本番CBT形式で受験します。</p>
+                  <select class="field-select" id="mockExamSelect" aria-label="受験する過去問年度を選択">
+                    ${pastStore.index
+                      .map(
+                        (e) =>
+                          `<option value="${e.examId}" ${ui.mockExamPick === e.examId ? 'selected' : ''}>${escapeHtml(e.title)} 公開問題（100問・120分）</option>`
+                      )
+                      .join('')}
+                  </select>
+                </div>`
         }
 
         <ul class="lesson-points small-text muted">
           <li>本番CBTと同じく「あとで見直す」フラグと問題一覧ジャンプに対応しています。</li>
-          <li>採点後、間違えた問題は自動的に復習キューへ登録されます。</li>
+          <li>採点後、間違えた問題は自動的に復習キューへ登録され、解説つきで振り返れます。</li>
         </ul>
 
         <div>
           <button type="button" class="btn-primary" data-action="start-mock">
-            ${ui.mockMode === 'mini' ? 'ミニ模試（25問・30分）を開始' : 'フル模試（100問・120分）を開始'}
+            ${
+              ui.mockMode === 'mini'
+                ? 'ミニ模試（25問・30分）を開始'
+                : ui.mockMode === 'full'
+                  ? '最新ランダム フル模試（100問・120分）を開始'
+                  : '選んだ年度の本番模試（100問・120分）を開始'
+            }
           </button>
         </div>
       </div>
@@ -1128,7 +1417,7 @@ function renderMock() {
                       (h) => `
                       <tr>
                         <td>${escapeHtml(h.date)}</td>
-                        <td>${h.mode === 'full' ? 'フル(100問)' : 'ミニ(25問)'}</td>
+                        <td>${escapeHtml(h.title.replace(/（.*）/, ''))}</td>
                         <td><strong>${h.totalScore}点</strong></td>
                         <td>${h.stScore}点</td>
                         <td>${h.mgScore}点</td>
@@ -1149,11 +1438,35 @@ function renderMock() {
 function renderActiveMock() {
   const m = ui.mock;
   const q = m.questions[m.index];
-  const cat = CATEGORIES[q.category];
+  const cat = CATEGORIES[q.category] || CATEGORIES.technology;
   const answeredCount = m.answers.filter((a) => a !== null).length;
   const flaggedCount = m.flags.filter(Boolean).length;
   const currentChoice = m.answers[m.index];
   const isFlagged = m.flags[m.index];
+
+  const choicesHtml = q.isPast
+    ? `
+      <div class="choices-grid-4">
+        ${CHOICE_LABELS.map(
+          (label, idx) => `
+            <button type="button" class="choice-btn is-compact ${currentChoice === idx ? 'is-selected' : ''}" data-action="answer-mock" data-choice="${idx}">
+              <span class="choice-label">${label}</span>
+              <span>${label}を選ぶ</span>
+            </button>`
+        ).join('')}
+      </div>`
+    : `
+      <div class="choices-list">
+        ${q.choices
+          .map(
+            (choice, idx) => `
+            <button type="button" class="choice-btn ${currentChoice === idx ? 'is-selected' : ''}" data-action="answer-mock" data-choice="${idx}">
+              <span class="choice-label">${CHOICE_LABELS[idx]}</span>
+              <span>${escapeHtml(choice)}</span>
+            </button>`
+          )
+          .join('')}
+      </div>`;
 
   return `
     <div class="quiz-shell stack-md">
@@ -1196,27 +1509,15 @@ function renderActiveMock() {
 
       <div class="panel">
         <div class="quiz-meta-bar">
-          <span class="tabular"><strong>問 ${m.index + 1} / ${m.questions.length}</strong>（${escapeHtml(cat.shortName)}）</span>
+          <span class="tabular"><strong>問 ${m.index + 1} / ${m.questions.length}</strong>（${escapeHtml(cat.shortName)}${q.isPast ? `・${escapeHtml(q.examTitle)} 問${q.num}` : ''}）</span>
           <label class="switch-label">
             <input type="checkbox" class="switch-input" data-action="toggle-mock-flag" ${isFlagged ? 'checked' : ''}>
             あとで見直す
           </label>
         </div>
 
-        <p class="question-text">${escapeHtml(q.question)}</p>
-        ${q.code ? `<pre class="code-block">${escapeHtml(q.code)}</pre>` : ''}
-
-        <div class="choices-list">
-          ${q.choices
-            .map(
-              (choice, idx) => `
-              <button type="button" class="choice-btn ${currentChoice === idx ? 'is-selected' : ''}" data-action="answer-mock" data-choice="${idx}">
-                <span class="choice-label">${CHOICE_LABELS[idx]}</span>
-                <span>${escapeHtml(choice)}</span>
-              </button>`
-            )
-            .join('')}
-        </div>
+        ${renderQuestionBodyHtml(q)}
+        ${choicesHtml}
 
         <div class="quiz-footer">
           <button type="button" class="btn-secondary" data-action="prev-mock" ${m.index === 0 ? 'disabled' : ''}>← 前の問題</button>
@@ -1287,13 +1588,13 @@ function renderMockResult() {
                 .map(
                   ({ q, userAns, num }) => `
                   <li class="task-row" style="flex-direction:column; align-items:flex-start; gap:6px;">
-                    <p class="task-title">問${num}：${escapeHtml(q.question)}</p>
+                    <p class="task-title">問${num}${q.isPast ? `（${escapeHtml(q.examTitle)} 問${q.num}）` : `：${escapeHtml(q.question)}`}</p>
                     <p class="small-text muted" style="margin:0;">
                       あなたの回答：${userAns !== null ? CHOICE_LABELS[userAns] : '未解答'} ／
-                      <strong>正解：${CHOICE_LABELS[q.answer]}「${escapeHtml(q.choices[q.answer])}」</strong>
+                      <strong>正解：${formatCorrectLabels(q)}</strong>
                     </p>
-                    <p class="small-text" style="margin:0;">${escapeHtml(q.explanation)}</p>
-                    <p class="small-text muted" style="margin:0;">コツ：${escapeHtml(q.tip)}</p>
+                    ${q.explanation ? `<p class="small-text" style="margin:0;">${escapeHtml(q.explanation)}</p>` : ''}
+                    ${q.tip ? `<p class="small-text muted" style="margin:0;">コツ：${escapeHtml(q.tip)}</p>` : ''}
                   </li>`
                 )
                 .join('')}
@@ -1526,6 +1827,10 @@ function openSettings() {
 function render() {
   updateNavActive();
   const main = document.getElementById('appMain');
+  if (ui.loadingMsg) {
+    main.innerHTML = `<div class="panel"><p style="margin:0; font-weight:700;">${escapeHtml(ui.loadingMsg)}</p></div>`;
+    return;
+  }
   if (ui.tab === 'home') main.innerHTML = renderHome();
   else if (ui.tab === 'lessons') main.innerHTML = renderLessons();
   else if (ui.tab === 'practice') main.innerHTML = renderPractice();
@@ -1571,9 +1876,39 @@ function bindDynamicControls() {
       render();
     });
   }
+  const mockExamSel = document.getElementById('mockExamSelect');
+  if (mockExamSel) {
+    mockExamSel.addEventListener('change', (e) => {
+      ui.mockExamPick = e.target.value;
+    });
+  }
+  const pastExamPick = document.getElementById('pastExamPick');
+  if (pastExamPick) {
+    pastExamPick.addEventListener('change', (e) => {
+      ui.pastExamPick = e.target.value;
+    });
+  }
+  const pastCatPick = document.getElementById('pastCatPick');
+  if (pastCatPick) {
+    pastCatPick.addEventListener('change', (e) => {
+      ui.pastCatPick = e.target.value;
+    });
+  }
+  const pastCountPick = document.getElementById('pastCountPick');
+  if (pastCountPick) {
+    pastCountPick.addEventListener('change', (e) => {
+      ui.pastCountPick = e.target.value;
+    });
+  }
+  const pastKw = document.getElementById('pastKeywordInput');
+  if (pastKw) {
+    pastKw.addEventListener('input', (e) => {
+      ui.pastKeyword = e.target.value;
+    });
+  }
 }
 
-document.addEventListener('click', (e) => {
+document.addEventListener('click', async (e) => {
   const tabBtn = e.target.closest('[data-tab]');
   if (tabBtn) {
     setTab(tabBtn.dataset.tab);
@@ -1640,35 +1975,107 @@ document.addEventListener('click', (e) => {
         state.completedUnits.push(uid);
         saveState();
       }
-      const qs = ALL_QUESTIONS.filter((q) => q.unitId === uid);
-      startPractice(`${unit ? unit.title : '単元'} 演習`, qs);
+      const qs = ORIGINAL_QUESTIONS.filter((q) => q.unitId === uid);
+      startPractice(`${unit ? unit.title : '単元'} 基礎演習`, qs);
       break;
     }
+    case 'set-practice-source':
+      ui.practiceSource = target.dataset.src;
+      render();
+      break;
     case 'start-recommended': {
       const plan = STUDY_PLANS[state.planDays] || STUDY_PLANS[45];
-      startPractice(`今日のおすすめ ${plan.dailyQuestions}問`, buildRecommendedSet(plan.dailyQuestions));
+      await startRecommendedSession(plan.dailyQuestions);
       break;
     }
     case 'start-review': {
-      const due = shuffle(getDueReviewQuestions());
-      if (due.length === 0) {
+      const dueIds = shuffle(getDueReviewIds());
+      if (dueIds.length === 0) {
         showToast('復習キューは現在空です。');
-      } else {
-        startPractice(`復習キュー（${due.length}問）`, due);
+        break;
       }
+      ui.loadingMsg = '復習キューの問題を読み込み中...';
+      render();
+      const qs = await resolveQuestionsByIds(dueIds.slice(0, 30));
+      ui.loadingMsg = null;
+      startPractice(`復習キュー（${qs.length}問）`, qs);
       break;
     }
-    case 'start-quick':
-      startPractice('スキマ3分 クイック5問', buildRecommendedSet(5));
+    case 'start-past-preset': {
+      const scope = target.dataset.scope;
+      const count = Number(target.dataset.count) || 10;
+      ui.loadingMsg = '公式過去問データを読み込み中...';
+      render();
+      await ensurePastIndex();
+      const examIds = getExamIdsByScope(scope);
+      const exams = await loadPastExams(examIds);
+      let pool = exams.flatMap((ex) => ex.questions);
+      if (count < pool.length) {
+        const unseen = shuffle(pool.filter((q) => !state.questionStats[q.id]));
+        const seen = shuffle(pool.filter((q) => state.questionStats[q.id]));
+        pool = [...unseen, ...seen].slice(0, count);
+      }
+      ui.loadingMsg = null;
+      const label =
+        scope === 'latest5'
+          ? `最新シラバス過去問 ${pool.length}問`
+          : scope === 'all29'
+            ? `全29回ミックス過去問 ${pool.length}問`
+            : `${exams[0]?.title || scope} 過去問（${pool.length}問）`;
+      startPractice(label, pool);
+      break;
+    }
+    case 'start-past-custom': {
+      ui.loadingMsg = '指定条件の公式過去問を読み込み中...';
+      render();
+      await ensurePastIndex();
+      const examIds = getExamIdsByScope(ui.pastExamPick);
+      const exams = await loadPastExams(examIds);
+      let pool = exams.flatMap((ex) => ex.questions);
+      if (ui.pastCatPick !== 'all') {
+        pool = pool.filter((q) => q.category === ui.pastCatPick);
+      }
+      const kw = ui.pastKeyword.trim().toLowerCase();
+      if (kw) {
+        pool = pool.filter(
+          (q) =>
+            (q.ocrText || '').toLowerCase().includes(kw) ||
+            (q.explanation || '').toLowerCase().includes(kw) ||
+            (q.tip || '').toLowerCase().includes(kw)
+        );
+      }
+      ui.loadingMsg = null;
+      if (pool.length === 0) {
+        render();
+        showToast('条件に一致する過去問が見つかりませんでした。');
+        break;
+      }
+      if (ui.pastCountPick !== 'all_seq') {
+        const n = Number(ui.pastCountPick) || 10;
+        pool = shuffle(pool).slice(0, n);
+      }
+      const scopeName =
+        ui.pastExamPick === 'latest5'
+          ? '最新5年'
+          : ui.pastExamPick === 'reiwa'
+            ? '令和すべて'
+            : ui.pastExamPick === 'all29'
+              ? '全29回'
+              : exams[0]?.title || ui.pastExamPick;
+      startPractice(`${scopeName}${kw ? `「${kw}」` : ''} 過去問（${pool.length}問）`, pool);
+      break;
+    }
+    case 'start-orig-quick':
+      startPractice('オリジナル基礎 10問ミックス', shuffle(ORIGINAL_QUESTIONS).slice(0, 10));
       break;
     case 'start-calc': {
-      const qs = shuffle(ALL_QUESTIONS.filter((q) => q.tags.includes('計算') || q.tags.includes('疑似言語')));
+      const qs = shuffle(ORIGINAL_QUESTIONS.filter((q) => q.tags.includes('計算') || q.tags.includes('疑似言語')));
       startPractice('計算・疑似言語 特訓', qs);
       break;
     }
     case 'start-latest': {
       const qs = shuffle(
-        ALL_QUESTIONS.filter(
+        ORIGINAL_QUESTIONS.filter(
           (q) => q.tags.includes('生成AI') || q.tags.includes('セキュリティ') || q.tags.includes('最新')
         )
       );
@@ -1679,13 +2086,13 @@ document.addEventListener('click', (e) => {
       const val = document.getElementById('practiceUnitSelect')?.value || 'cat:strategy';
       if (val.startsWith('cat:')) {
         const catId = val.slice(4);
-        const qs = shuffle(ALL_QUESTIONS.filter((q) => q.category === catId));
-        startPractice(`${CATEGORIES[catId].name} 演習`, qs);
+        const qs = shuffle(ORIGINAL_QUESTIONS.filter((q) => q.category === catId));
+        startPractice(`${CATEGORIES[catId].name} 基礎演習`, qs);
       } else if (val.startsWith('unit:')) {
         const uid = val.slice(5);
         const unit = UNIT_MAP.get(uid);
-        const qs = ALL_QUESTIONS.filter((q) => q.unitId === uid);
-        startPractice(`${unit.title} 演習`, qs);
+        const qs = ORIGINAL_QUESTIONS.filter((q) => q.unitId === uid);
+        startPractice(`${unit.title} 基礎演習`, qs);
       }
       break;
     }
@@ -1693,10 +2100,10 @@ document.addEventListener('click', (e) => {
       if (!ui.practice || ui.practice.selected !== null) return;
       const choice = Number(target.dataset.choice);
       const q = ui.practice.questions[ui.practice.index];
-      const isCorrect = choice === q.answer;
+      const isCorrect = isCorrectChoice(q, choice);
       ui.practice.selected = choice;
       ui.practice.results.push({ qId: q.id, isCorrect });
-      recordAnswer(q.id, isCorrect, false);
+      recordAnswer(q, isCorrect, false);
       render();
       break;
     }
@@ -1716,7 +2123,7 @@ document.addEventListener('click', (e) => {
       if (!ui.practice) return;
       const wrongQs = ui.practice.results
         .filter((r) => !r.isCorrect)
-        .map((r) => QUESTION_MAP.get(r.qId))
+        .map((r) => getQuestionById(r.qId))
         .filter(Boolean);
       startPractice('間違いリベンジ演習', wrongQs);
       break;
@@ -1730,7 +2137,7 @@ document.addEventListener('click', (e) => {
       render();
       break;
     case 'start-mock':
-      startMockExam(ui.mockMode);
+      await startMockExam(ui.mockMode, ui.mockMode === 'exam' ? ui.mockExamPick : null);
       break;
     case 'answer-mock': {
       if (!ui.mock) return;
@@ -1828,10 +2235,10 @@ document.addEventListener('keydown', (e) => {
     if (ui.practice.selected === null && ['1', '2', '3', '4'].includes(e.key)) {
       const idx = Number(e.key) - 1;
       const q = ui.practice.questions[ui.practice.index];
-      const isCorrect = idx === q.answer;
+      const isCorrect = isCorrectChoice(q, idx);
       ui.practice.selected = idx;
       ui.practice.results.push({ qId: q.id, isCorrect });
-      recordAnswer(q.id, isCorrect, false);
+      recordAnswer(q, isCorrect, false);
       render();
     } else if (ui.practice.selected !== null && e.key === 'Enter') {
       e.preventDefault();
@@ -1867,10 +2274,17 @@ document.getElementById('settingsModal').addEventListener('click', (e) => {
   if (e.target.id === 'settingsModal') e.target.hidden = true;
 });
 
-// Service Worker registration for offline PWA support
+// Service Worker registration
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   navigator.serviceWorker.register('./sw.js').catch(() => {});
 }
 
+// Boot
 applyTheme();
 render();
+ensurePastIndex().then(() => {
+  if (pastStore.index.length > 0) {
+    ui.mockExamPick = pastStore.index[0].examId;
+  }
+  render();
+});

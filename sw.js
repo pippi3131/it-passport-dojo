@@ -1,4 +1,4 @@
-const CACHE_NAME = 'it-passport-dojo-v1';
+const CACHE_NAME = 'it-passport-dojo-v2';
 const ASSETS = [
   './',
   './index.html',
@@ -11,6 +11,7 @@ const ASSETS = [
   './data/questions-strategy.js',
   './data/questions-management.js',
   './data/questions-technology.js',
+  './data/past-index.json',
 ];
 
 self.addEventListener('install', (event) => {
