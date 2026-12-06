@@ -1,0 +1,18 @@
+{
+  "name": "ITパスポート合格道場",
+  "short_name": "ITパス道場",
+  "description": "1〜2ヶ月でITパスポート合格を目指す初心者向け学習・演習・模試Webアプリ",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#f5f7fb",
+  "theme_color": "#0f1f3d",
+  "lang": "ja",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

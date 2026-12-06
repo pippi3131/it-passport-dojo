@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#0f1f3d">
+  <meta name="description" content="これから勉強を始める人が1〜2ヶ月でITパスポートに合格するための学習・演習・模試アプリ">
+  <title>ITパスポート合格道場</title>
+  <link rel="manifest" href="./manifest.json">
+  <link rel="icon" href="./icon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <header class="topbar" id="topbar">
+    <div class="topbar-inner">
+      <a href="#home" class="brand" data-nav="home">
+        <span class="brand-mark" aria-hidden="true">IP</span>
+        <span class="brand-name">ITパスポート合格道場</span>
+      </a>
+      <nav class="desktop-nav" aria-label="メインナビゲーション">
+        <button type="button" class="nav-link" data-tab="home">ホーム</button>
+        <button type="button" class="nav-link" data-tab="lessons">講義</button>
+        <button type="button" class="nav-link" data-tab="practice">演習</button>
+        <button type="button" class="nav-link" data-tab="mock">模試</button>
+        <button type="button" class="nav-link" data-tab="glossary">用語・公式</button>
+      </nav>
+      <div class="topbar-actions">
+        <button type="button" class="icon-btn" id="themeToggle" aria-label="表示テーマ切替" title="昼・夜モード切替">
+          <span id="themeIcon" aria-hidden="true">☽</span>
+        </button>
+        <button type="button" class="icon-btn" id="settingsOpenBtn" aria-label="学習計画とデータ設定" title="計画・バックアップ設定">
+          <span aria-hidden="true">⚙</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="app-main" id="appMain" tabindex="-1"></main>
+
+  <nav class="mobile-nav" aria-label="モバイルナビゲーション">
+    <button type="button" class="mobile-nav-btn" data-tab="home">
+      <span class="mobile-nav-icon" aria-hidden="true">⌂</span>
+      <span>ホーム</span>
+    </button>
+    <button type="button" class="mobile-nav-btn" data-tab="lessons">
+      <span class="mobile-nav-icon" aria-hidden="true">▤</span>
+      <span>講義</span>
+    </button>
+    <button type="button" class="mobile-nav-btn" data-tab="practice">
+      <span class="mobile-nav-icon" aria-hidden="true">✓</span>
+      <span>演習</span>
+    </button>
+    <button type="button" class="mobile-nav-btn" data-tab="mock">
+      <span class="mobile-nav-icon" aria-hidden="true">◷</span>
+      <span>模試</span>
+    </button>
+    <button type="button" class="mobile-nav-btn" data-tab="glossary">
+      <span class="mobile-nav-icon" aria-hidden="true">≡</span>
+      <span>用語</span>
+    </button>
+  </nav>
+
+  <div class="modal-backdrop" id="settingsModal" hidden>
+    <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+      <div class="modal-header">
+        <h2 id="settingsTitle">学習計画とデータ管理</h2>
+        <button type="button" class="icon-btn" id="settingsCloseBtn" aria-label="閉じる">✕</button>
+      </div>
+      <div class="modal-body" id="settingsBody"></div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
