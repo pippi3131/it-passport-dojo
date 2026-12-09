@@ -70,6 +70,14 @@ html {
   scroll-behavior: smooth;
 }
 
+html[data-font-size="lg"] {
+  font-size: 18.5px;
+}
+
+html[data-font-size="xl"] {
+  font-size: 21px;
+}
+
 body {
   margin: 0;
   background-color: var(--bg);
@@ -198,6 +206,14 @@ a {
 .icon-btn:hover {
   background-color: var(--surface-subtle);
   border-color: var(--border-strong);
+}
+
+.font-size-btn {
+  width: auto;
+  padding: 0 10px;
+  font-size: var(--text-sm);
+  font-weight: 700;
+  white-space: nowrap;
 }
 
 /* ==================== Main Container ==================== */
@@ -789,10 +805,37 @@ a {
 
 .question-text {
   margin: 0 0 18px;
-  font-size: 1.0625rem;
+  font-size: 1.125rem;
   font-weight: 700;
-  line-height: 1.7;
+  line-height: 1.75;
   white-space: pre-line;
+}
+
+.past-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.past-text-box {
+  margin: 0 0 18px;
+  padding: 18px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background-color: var(--surface-subtle);
+  font-size: 1.125rem;
+  font-weight: 500;
+  line-height: 1.85;
+  white-space: pre-line;
+}
+
+.past-text-note {
+  margin: 10px 0 0;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
 }
 
 .code-block {
@@ -829,18 +872,20 @@ a {
 
 .past-img-wrap {
   margin: 0 0 18px;
-  padding: 12px;
+  padding: 8px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border);
   background-color: #ffffff;
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
 }
 
 .past-img {
   display: block;
-  width: 100%;
-  max-width: 100%;
+  width: var(--past-zoom, 100%);
+  max-width: none;
   height: auto;
+  filter: contrast(1.08);
 }
 
 [data-theme="dark"] .past-img-wrap {
@@ -849,7 +894,7 @@ a {
 }
 
 [data-theme="dark"] .past-img {
-  filter: invert(0.91) hue-rotate(180deg) contrast(1.06);
+  filter: invert(0.91) hue-rotate(180deg) contrast(1.12);
 }
 
 .lead-details {
@@ -1297,7 +1342,14 @@ a {
   }
 
   .panel {
-    padding: 18px;
+    padding: 16px 14px;
+  }
+
+  .past-img-wrap {
+    margin-left: -10px;
+    margin-right: -10px;
+    padding: 6px 4px;
+    border-radius: 6px;
   }
 
   .today-focus {

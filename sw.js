@@ -1,4 +1,4 @@
-const CACHE_NAME = 'it-passport-dojo-v2';
+const CACHE_NAME = 'it-passport-dojo-v3';
 const ASSETS = [
   './',
   './index.html',

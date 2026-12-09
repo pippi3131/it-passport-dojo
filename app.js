@@ -142,6 +142,9 @@ function defaultState() {
     startDate: today,
     examDate: addDays(today, 45),
     theme: 'light',
+    fontSize: 'lg', // 'md' | 'lg' | 'xl'
+    pastViewMode: 'text', // 'text' | 'image'
+    pastZoom: 130, // 100 | 130 | 160
     completedUnits: [],
     questionStats: {},
     dailyLog: {},
@@ -443,6 +446,51 @@ function applyTheme() {
   document.documentElement.dataset.theme = state.theme;
   const icon = document.getElementById('themeIcon');
   if (icon) icon.textContent = state.theme === 'dark' ? '☀' : '☽';
+}
+
+function applyFontSize() {
+  const size = ['md', 'lg', 'xl'].includes(state.fontSize) ? state.fontSize : 'lg';
+  document.documentElement.dataset.fontSize = size;
+  const labelEl = document.getElementById('fontSizeLabel');
+  if (labelEl) {
+    labelEl.textContent = size === 'xl' ? 'あ 特大' : size === 'lg' ? 'あ 大' : 'あ 標準';
+  }
+}
+
+function applyPastZoom() {
+  const zoom = [100, 130, 160].includes(Number(state.pastZoom)) ? Number(state.pastZoom) : 130;
+  document.documentElement.style.setProperty('--past-zoom', `${zoom}%`);
+}
+
+function hasVisualDiagramHint(ocrText) {
+  if (!ocrText) return true;
+  return /(表のとおり|表のように|次の表|下表|図のとおり|図のように|次の図|下図|流れ図|アローダイアグラム|ベン図|グラフ|ワークシート|セル\s*[A-Z]\d|E-R図|DFD|関係スキーマ|論理回路)/.test(ocrText);
+}
+
+function formatOcrTextForReading(raw) {
+  if (!raw) return '';
+  const lines = raw
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const out = [];
+  for (const line of lines) {
+    const isChoice = /^[アイウエ]([\s．\.]|[^\u3040-\u309F])/.test(line) && line.length >= 2;
+    const isHeading = /^(〔|\[|問\d|間\d|[a-e]\s|・|①|②|③|④)/.test(line);
+    if (out.length === 0) {
+      out.push(line);
+    } else if (isChoice || isHeading) {
+      out.push('\n' + line);
+    } else {
+      const prev = out[out.length - 1];
+      if (/[。？?：:）)」』]$/.test(prev) || prev.length < 18) {
+        out.push('\n' + line);
+      } else {
+        out[out.length - 1] = prev + line;
+      }
+    }
+  }
+  return out.join('').replace(/\n{3,}/g, '\n\n').trim();
 }
 
 // ==================== Navigation ====================
@@ -991,16 +1039,68 @@ function renderOriginalPracticeMenu(dueCount) {
 
 function renderQuestionBodyHtml(q) {
   if (q.isPast) {
+    const mode = state.pastViewMode === 'image' ? 'image' : 'text';
+    const zoom = Number(state.pastZoom) || 130;
+    const needsDiagram = hasVisualDiagramHint(q.ocrText);
+
+    const toolbar = `
+      <div class="past-toolbar">
+        <div class="segmented" role="tablist" aria-label="問題表示形式">
+          <button type="button" class="segmented-item ${mode === 'text' ? 'is-active' : ''}" data-action="set-past-view" data-mode="text">大きな文字</button>
+          <button type="button" class="segmented-item ${mode === 'image' ? 'is-active' : ''}" data-action="set-past-view" data-mode="image">公式画像</button>
+        </div>
+        ${
+          mode === 'image' || needsDiagram
+            ? `
+            <div class="segmented" role="tablist" aria-label="画像拡大率">
+              ${[100, 130, 160]
+                .map(
+                  (z) =>
+                    `<button type="button" class="segmented-item ${zoom === z ? 'is-active' : ''}" data-action="set-past-zoom" data-zoom="${z}">${z}%</button>`
+                )
+                .join('')}
+            </div>`
+            : ''
+        }
+      </div>
+    `;
+
     const leadHtml = q.leadObj
       ? `
         <details class="lead-details" open>
           <summary>中問の共通問題文（${escapeHtml(q.leadObj.range)}）を開く／閉じる</summary>
+          ${
+            mode === 'text' && q.leadObj.text
+              ? `<div class="past-text-box" style="margin:10px 0 0;">${escapeHtml(formatOcrTextForReading(q.leadObj.text))}</div>`
+              : ''
+          }
           <div class="past-img-wrap">
             <img class="past-img" src="${escapeHtml(q.leadObj.img)}" alt="${escapeHtml(q.examTitle)} 共通問題文" loading="eager">
           </div>
         </details>`
       : '';
+
+    if (mode === 'text' && q.ocrText) {
+      return `
+        ${toolbar}
+        ${leadHtml}
+        <div class="past-text-box">
+          ${escapeHtml(formatOcrTextForReading(q.ocrText))}
+          <p class="past-text-note">※読みにくい箇所や図表は「公式画像」で確認できます（文字サイズは右上の「あ」でさらに拡大可）。</p>
+        </div>
+        ${
+          needsDiagram
+            ? `
+            <div class="past-img-wrap">
+              <img class="past-img" src="${escapeHtml(q.img)}" alt="${escapeHtml(q.examTitle)} 問${q.num} 公式画像" loading="eager">
+            </div>`
+            : ''
+        }
+      `;
+    }
+
     return `
+      ${toolbar}
       ${leadHtml}
       <div class="past-img-wrap">
         <img class="past-img" src="${escapeHtml(q.img)}" alt="${escapeHtml(q.examTitle)} 問${q.num}" loading="eager">
@@ -2185,6 +2285,17 @@ document.addEventListener('click', async (e) => {
       ui.mockResult = null;
       render();
       break;
+    case 'set-past-view':
+      state.pastViewMode = target.dataset.mode === 'image' ? 'image' : 'text';
+      saveState();
+      render();
+      break;
+    case 'set-past-zoom':
+      state.pastZoom = Number(target.dataset.zoom) || 130;
+      saveState();
+      applyPastZoom();
+      render();
+      break;
     case 'glossary-view':
       ui.glossaryView = target.dataset.view;
       render();
@@ -2260,6 +2371,16 @@ document.addEventListener('keydown', (e) => {
 });
 
 // Topbar static listeners
+document.getElementById('fontSizeToggle').addEventListener('click', () => {
+  const order = ['md', 'lg', 'xl'];
+  const next = order[(order.indexOf(state.fontSize) + 1) % order.length];
+  state.fontSize = next;
+  saveState();
+  applyFontSize();
+  const label = next === 'xl' ? '特大' : next === 'lg' ? '大' : '標準';
+  showToast(`文字サイズを「${label}」にしました。`);
+});
+
 document.getElementById('themeToggle').addEventListener('click', () => {
   state.theme = state.theme === 'dark' ? 'light' : 'dark';
   saveState();
@@ -2281,6 +2402,8 @@ if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
 
 // Boot
 applyTheme();
+applyFontSize();
+applyPastZoom();
 render();
 ensurePastIndex().then(() => {
   if (pastStore.index.length > 0) {
